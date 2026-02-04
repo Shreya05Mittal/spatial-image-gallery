@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spatial Image Explorer</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111; font-family: 'Inter', sans-serif; color: white; }
+        
+        /* 3D Canvas */
+        #c { display: block; width: 100vw; height: 100vh; }
+
+        /* Webcam Preview - Minimal */
+        .input_video {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            width: 160px; height: 120px;
+            border-radius: 12px;
+            transform: scaleX(-1);
+            opacity: 0.8;
+            border: 1px solid rgba(255,255,255,0.2);
+            z-index: 10;
+        }
+
+        /* UI Layer */
+        #ui {
+            position: absolute;
+            top: 30px; left: 30px;
+            pointer-events: none; /* Let clicks pass through to 3D */
+            z-index: 20;
+        }
+        
+        h1 { margin: 0 0 10px 0; font-size: 1.2rem; font-weight: 400; opacity: 0.9; }
+        
+        .instructions {
+            font-size: 0.85rem;
+            color: rgba(255,255,255,0.6);
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+
+        /* Upload Button styling */
+        .upload-btn {
+            pointer-events: auto;
+            background: rgba(255,255,255,0.1);
+            border: 1px solid rgba(255,255,255,0.2);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            font-size: 0.9rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .upload-btn:hover { background: rgba(255,255,255,0.2); }
+        
+        #file-input { display: none; }
+
+        #loading {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 2rem;
+            font-weight: 300;
+            opacity: 1;
+            transition: opacity 1s;
+            pointer-events: none;
+        }
+    </style>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="loading">Initializing Vision...</div>
+
+    <div id="ui">
+        <h1>Spatial Explorer</h1>
+        <div class="instructions">
+            🖐 <b>Move hand</b> to Pan<br>
+            👌 <b>Pinch & Hold</b> to Fly Forward<br>
+            ✋ <b>Release</b> to Drift Back
+        </div>
+        
+        <label class="upload-btn">
+            📂 Upload Image
+            <input type="file" id="file-input" accept="image/*">
+        </label>
+    </div>
+
+    <video class="input_video" playsinline></video>
+    <canvas id="c"></canvas>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- 1. SCENE SETUP ---
+        const canvas = document.querySelector('#c');
+        const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050505); // Dark cinematic background
+        scene.fog = new THREE.FogExp2(0x050505, 0.035); // Heavy fog for depth
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.z = 15;
+
+        // Group for floating images
+        const gallery = new THREE.Group();
+        scene.add(gallery);
+
+        // Cursor (Visual Feedback)
+        const cursor = new THREE.Mesh(
+            new THREE.RingGeometry(0.15, 0.2, 32),
+            new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })
+        );
+        cursor.position.z = 10;
+        scene.add(cursor);
+
+        // --- 2. IMAGE CONTENT GENERATION ---
+        
+        const textureLoader = new THREE.TextureLoader();
+        const geometry = new THREE.PlaneGeometry(4, 5); // Portrait aspect ratio
+
+        // Function to scatter images
+        function createGallery(texture) {
+            // Clear old images
+            while(gallery.children.length > 0){ 
+                gallery.remove(gallery.children[0]); 
+            }
+
+            const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+
+            // Create 40 instances of the uploaded image
+            for (let i = 0; i < 40; i++) {
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                // Spiral / Cloud distribution
+                const theta = i * 0.5 + Math.random();
+                const radius = 5 + Math.random() * 15;
+                
+                mesh.position.x = Math.cos(theta) * radius * 1.5;
+                mesh.position.y = (Math.random() - 0.5) * 20;
+                mesh.position.z = Math.sin(theta) * radius - 10;
+
+                mesh.rotation.y = Math.random() * 0.5 - 0.25;
+                mesh.rotation.z = Math.random() * 0.2 - 0.1;
+                
+                gallery.add(mesh);
+            }
+        }
+
+        // Initialize with a default generated texture
+        const canvasTex = document.createElement('canvas');
+        canvasTex.width = 512; canvasTex.height = 640;
+        const ctx = canvasTex.getContext('2d');
+        ctx.fillStyle = '#333'; ctx.fillRect(0,0,512,640);
+        ctx.fillStyle = '#555'; ctx.font = 'bold 80px Arial'; ctx.textAlign = 'center';
+        ctx.fillText("UPLOAD", 256, 300);
+        ctx.fillText("IMAGE", 256, 380);
+        
+        createGallery(new THREE.CanvasTexture(canvasTex));
+
+        // --- 3. IMAGE UPLOAD LOGIC ---
+        document.getElementById('file-input').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const newTex = new THREE.Texture(img);
+                    newTex.needsUpdate = true;
+                    newTex.colorSpace = THREE.SRGBColorSpace;
+                    createGallery(newTex);
+                };
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // --- 4. HAND TRACKING & MOVEMENT ---
+        
+        // Motion Variables
+        let targetX = 0, targetY = 0, targetZ = 15; // Camera targets
+        let mouseX = 0, mouseY = 0; // Hand coordinates
+        
+        // Tuning Parameters
+        const SPEED_PAN = 0.08;   // Lower = smoother, sluggish. Higher = snappy.
+        const SPEED_ZOOM = 0.03;  // Zoom interpolation speed
+        const ZOOM_IN_LIMIT = 5;  // How close you can get
+        const ZOOM_OUT_LIMIT = 20;// Resting position
+        
+        const videoElement = document.getElementsByClassName('input_video')[0];
+
+        function onResults(results) {
+            document.getElementById('loading').style.opacity = 0;
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const index = landmarks[8];
+                const thumb = landmarks[4];
+
+                // 1. Panning (Mapped to screen center)
+                // Multiplier 25 expands the movement range so you can reach edges
+                mouseX = (1 - index.x) * 2 - 1; 
+                mouseY = (1 - index.y) * 2 - 1;
+                
+                targetX = mouseX * 25;
+                targetY = mouseY * 15;
+
+                // 2. Pinch Detection (Continuous Zoom)
+                const distance = Math.sqrt(
+                    Math.pow(index.x - thumb.x, 2) + 
+                    Math.pow(index.y - thumb.y, 2)
+                );
+
+                // Threshold for "Pinched"
+                if (distance < 0.06) {
+                    targetZ = ZOOM_IN_LIMIT; // Fly in
+                    cursor.material.color.setHex(0x00ff88); // Green
+                    cursor.scale.set(0.8, 0.8, 0.8);
+                } else {
+                    targetZ = ZOOM_OUT_LIMIT; // Drift back
+                    cursor.material.color.setHex(0xffffff); // White
+                    cursor.scale.set(1, 1, 1);
+                }
+            }
+        }
+
+        // Initialize MediaPipe
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => await hands.send({image: videoElement}),
+            width: 640, height: 480
+        });
+        cameraUtils.start();
+
+        // --- 5. ANIMATION LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Cinematic "Lerp" (Linear Interpolation)
+            camera.position.x += (targetX - camera.position.x) * SPEED_PAN;
+            camera.position.y += (targetY - camera.position.y) * SPEED_PAN;
+            camera.position.z += (targetZ - camera.position.z) * SPEED_ZOOM;
+
+            // Cursor follows precise hand position relative to camera
+            // We calculate where the "hand" would be in 3D space at a fixed depth
+            const vector = new THREE.Vector3(mouseX, mouseY, 0.5); // 0.5 is depth in NDC
+            vector.unproject(camera);
+            
+            // Push cursor out in front of camera slightly
+            const dir = vector.sub(camera.position).normalize();
+            const distance = 8; // Distance from camera
+            const finalPos = camera.position.clone().add(dir.multiplyScalar(distance));
+            
+            cursor.position.copy(finalPos);
+            cursor.lookAt(camera.position);
+
+            // Subtle idle rotation of the gallery
+            gallery.rotation.y += 0.0005;
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // Handle Window Resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
